@@ -266,11 +266,54 @@ static const char *fault_text(int fault)
     return "unknown fault";
 }
 
+static const char *op_name(unsigned op)
+{
+    static const char *names[] = {
+        "HALT", "LOADI", "LOAD", "STORE", "ADD", "SUB", "MUL", "ADDI",
+        "MOV", "CMP", "JMP", "JZ", "JNZ"
+    };
+    if (op <= OP_JNZ) {
+        return names[op];
+    }
+    return "???";
+}
+
+static const char *alu_name(int op)
+{
+    switch (op) {
+    case ALU_PASS: return "PASS";
+    case ALU_ADD:  return "ADD";
+    case ALU_SUB:  return "SUB";
+    case ALU_MUL:  return "MUL";
+    default:       return "--";
+    }
+}
+
+static const char *bus_name(int ctrl)
+{
+    if (ctrl == BUS_READ) {
+        return "READ";
+    }
+    if (ctrl == BUS_WRITE) {
+        return "WRITE";
+    }
+    return "IDLE";
+}
+
+static char chg(int changed)
+{
+    return changed ? '*' : ' ';
+}
+
 void display_isa(void)
 {
     printf("CPU SIMULATOR\n");
-    printf("WORD 16-bit   RAM 32 words 0x00-0x1F   [opcode:4][rd:2][rs:2][imm/addr:8]\n");
-    printf("REGS R0 R1 R2 R3 PC IR Z   IMM signed 8-bit   ADDR unsigned   WRAP 16-bit\n");
+    printf("MACHINE  CPU <-> BUS <-> RAM\n");
+    printf("  CPU    GPR R0-R3 | SPR PC IR MAR MDR Z | ALU | control unit | clock\n");
+    printf("  BUS    address (from MAR) | data (to/from MDR) | control READ/WRITE\n");
+    printf("  RAM    32 words x 16 bits, 0x00-0x1F\n");
+    printf("WORD     16-bit [opcode:4][rd:2][rs:2][imm/addr:8], imm signed 8-bit\n");
+    printf("CLOCK    1 tick per stage: FETCH, DECODE, EXECUTE (3 ticks/instruction)\n");
     printf("\n");
     printf("OPCODE  MNEMONIC  FORMAT              MEANING\n");
     printf("0000    HALT      HALT                stop execution\n");
@@ -282,16 +325,16 @@ void display_isa(void)
     printf("0110    MUL       MUL rd, rs          rd = low16(rd * rs); set Z\n");
     printf("0111    ADDI      ADDI rd, imm8       rd = rd + sign_extend(imm8); set Z\n");
     printf("1000    MOV       MOV rd, rs          rd = rs; set Z\n");
-    printf("1001    CMP       CMP rd, rs          Z = (rd == rs); no register write\n");
+    printf("1001    CMP       CMP rd, rs          Z = (rd - rs == 0); no register write\n");
     printf("1010    JMP       JMP addr            PC = addr\n");
     printf("1011    JZ        JZ addr             if Z then PC = addr\n");
     printf("1100    JNZ       JNZ addr            if Z is clear then PC = addr\n");
     printf("\n");
     printf("KEY\n");
-    printf("* = written this step\n");
-    printf("> = executed instruction\n");
+    printf("* = changed this step (register or RAM word)\n");
+    printf("> = instruction executed this step\n");
     printf("ASCII = high byte, low byte; '.' = non-printable\n");
-    printf("header PC = executed instruction    register PC = next fetch\n");
+    printf("<- = register transfer; STEP header PC = executed, SPR PC = next fetch\n");
     printf("\n");
 }
 
@@ -310,68 +353,202 @@ void display_listing(const char *heading, const char **lines)
     printf("\n");
 }
 
-void display_state(int step, const Cpu *cpu, const Image *img, const u16 *prev,
-                   int initial, u16 fetch_pc, u16 ir, int fault)
+void display_hand(const Image *img, const u16 *hand, int matches)
 {
     int i;
     char text[80];
 
-    printf("--------------------------------------------------------------------------------\n");
-    if (initial) {
-        printf("STEP %02d | PC=0x%02X | (loaded)\n", step, (unsigned)cpu->pc);
-    } else {
-        disasm(ir, img, text, 80);
-        printf("STEP %02d | PC=0x%02X | %s | ", step, (unsigned)fetch_pc, text);
-        print_fields(ir);
-        printf("\n");
-    }
-
-    printf("R0=%5u (0x%04X)  R1=%5u (0x%04X)  R2=%5u (0x%04X)  R3=%5u (0x%04X)\n",
-           (unsigned)cpu->r[0], (unsigned)cpu->r[0],
-           (unsigned)cpu->r[1], (unsigned)cpu->r[1],
-           (unsigned)cpu->r[2], (unsigned)cpu->r[2],
-           (unsigned)cpu->r[3], (unsigned)cpu->r[3]);
-    if (initial) {
-        printf("PC=0x%02X  IR=(none)  Z=%d  HALTED=%d\n",
-               (unsigned)cpu->pc, cpu->z, cpu->halted);
-    } else {
-        printf("PC=0x%02X  IR=0x%04X (", (unsigned)cpu->pc, (unsigned)cpu->ir);
-        print_fields(cpu->ir);
-        printf(")  Z=%d  HALTED=%d\n", cpu->z, cpu->halted);
-    }
-    if (fault != FAULT_NONE) {
-        printf("FAULT: %s\n", fault_text(fault));
-    }
-
-    printf("   ADDR | HEX    | BINARY              | ASCII | DECODED / LABEL\n");
+    printf("Hand translation (these words are loaded into RAM manually):\n");
+    printf("    ADDR | ASSEMBLY                | OPCODE RD RS IMM/ADDR  | HEX\n");
     for (i = 0; i < RAM_WORDS; i++) {
-        char mark[3];
+        u16 w = hand[i];
+        const char *lab = label_at(img, (u16)i);
+
+        if (img->kind[i] == KIND_CODE) {
+            disasm(w, img, text, 80);
+            printf("    0x%02X | %-23s | ", i, text);
+            print_fields(w);
+            printf("    | 0x%04X\n", (unsigned)w);
+        } else if (img->kind[i] == KIND_DATA) {
+            printf("    0x%02X | DATA %-18s | ", i, lab != 0 ? lab : "");
+            print_nibbles(w);
+            printf("    | 0x%04X = %u\n", (unsigned)w, (unsigned)w);
+        }
+    }
+    printf("    Check against assembler output: %s\n\n",
+           matches ? "MATCH (all 32 words)" : "MISMATCH");
+}
+
+/* EXECUTE stage description, built from the decoded fields and the ALU. */
+static void print_execute(const Cpu *cpu, const StepResult *sr)
+{
+    unsigned rd = cpu->cu.rd;
+    unsigned rs = cpu->cu.rs;
+    const Alu *a = &cpu->alu;
+
+    switch (cpu->cu.op) {
+    case OP_HALT:
+        printf("stop; HALTED <- 1");
+        break;
+    case OP_LOADI:
+        printf("ALU PASS imm %u; R%u <- %u; Z <- %d",
+               (unsigned)a->b, rd, (unsigned)a->out, cpu->z);
+        break;
+    case OP_LOAD:
+        printf("MAR <- 0x%02X; READ [0x%02X]=0x%04X -> MDR; R%u <- %u; Z <- %d",
+               (unsigned)sr->mem_addr, (unsigned)sr->mem_addr,
+               (unsigned)sr->mem_data, rd, (unsigned)a->out, cpu->z);
+        break;
+    case OP_STORE:
+        printf("MAR <- 0x%02X; MDR <- R%u (%u); WRITE MDR -> [0x%02X]",
+               (unsigned)sr->mem_addr, rd, (unsigned)sr->mem_data,
+               (unsigned)sr->mem_addr);
+        break;
+    case OP_ADD:
+    case OP_SUB:
+    case OP_MUL:
+        printf("ALU R%u(%u) %s R%u(%u) = %u; R%u <- %u; Z <- %d",
+               rd, (unsigned)a->a, alu_name(a->op), rs, (unsigned)a->b,
+               (unsigned)a->out, rd, (unsigned)a->out, cpu->z);
+        break;
+    case OP_ADDI:
+        printf("ALU R%u(%u) ADD imm(%d) = %u; R%u <- %u; Z <- %d",
+               rd, (unsigned)a->a, sex_disp(cpu->cu.imm), (unsigned)a->out,
+               rd, (unsigned)a->out, cpu->z);
+        break;
+    case OP_MOV:
+        printf("ALU PASS R%u(%u); R%u <- %u; Z <- %d",
+               rs, (unsigned)a->b, rd, (unsigned)a->out, cpu->z);
+        break;
+    case OP_CMP:
+        printf("ALU R%u(%u) SUB R%u(%u) = %u; Z <- %d; no write",
+               rd, (unsigned)a->a, rs, (unsigned)a->b, (unsigned)a->out, cpu->z);
+        break;
+    case OP_JMP:
+        printf("PC <- 0x%02X", (unsigned)sr->jump_to);
+        break;
+    case OP_JZ:
+    case OP_JNZ:
+        if (sr->jump == 1) {
+            printf("Z = %d -> taken; PC <- 0x%02X", cpu->z, (unsigned)sr->jump_to);
+        } else {
+            printf("Z = %d -> not taken; PC stays 0x%02X", cpu->z, (unsigned)cpu->pc);
+        }
+        break;
+    default:
+        printf("???");
+        break;
+    }
+}
+
+/* One value as: decimal, hex, binary nibbles. */
+static void print_word_row(const char *lead, char mark, const char *name, u16 v)
+{
+    printf("%s%c%-3s = %5u  0x%04X  ", lead, mark, name, (unsigned)v, (unsigned)v);
+    print_nibbles(v);
+    printf("\n");
+}
+
+static void print_cpu(const Machine *m, const Machine *prev, int initial)
+{
+    const Cpu *c = &m->cpu;
+    const Cpu *p = &prev->cpu;
+    static const char *rname[NREGS] = { "R0", "R1", "R2", "R3" };
+    int i;
+
+    printf("CPU  SPR  %cPC  = 0x%02X     %cIR  = 0x%04X  ",
+           chg(!initial && c->pc != p->pc), (unsigned)c->pc,
+           chg(!initial && c->ir != p->ir), (unsigned)c->ir);
+    print_fields(c->ir);
+    printf("\n");
+    printf("          %cMAR = 0x%02X     %cMDR = 0x%04X   %cZ = %d\n",
+           chg(!initial && c->mar != p->mar), (unsigned)c->mar,
+           chg(!initial && c->mdr != p->mdr), (unsigned)c->mdr,
+           chg(!initial && c->z != p->z), c->z);
+
+    for (i = 0; i < NREGS; i++) {
+        print_word_row(i == 0 ? "     GPR  " : "          ",
+                       chg(!initial && c->r[i] != p->r[i]), rname[i], c->r[i]);
+    }
+
+    if (c->alu.op == ALU_NONE) {
+        printf("     ALU   (not used this step)\n");
+    } else {
+        printf("     ALU   op = %s   zero = %d\n", alu_name(c->alu.op), c->alu.z);
+        print_word_row("          ", ' ', "A", c->alu.a);
+        print_word_row("          ", ' ', "B", c->alu.b);
+        print_word_row("          ", ' ', "OUT", c->alu.out);
+    }
+    printf("     CLK   %lu ticks   HALTED = %d\n", c->clock, c->halted);
+    printf("BUS       ADDR = 0x%02X  DATA = 0x%04X  CTRL = %s (last transfer)\n",
+           (unsigned)m->bus.addr, (unsigned)m->bus.data, bus_name(m->bus.ctrl));
+}
+
+static void print_ram(const Machine *m, const Machine *prev, const Image *img,
+                      int initial, int cursor)
+{
+    int i;
+
+    printf("RAM  ADDR | HEX    | BINARY              | ASCII | DECODED / LABEL\n");
+    for (i = 0; i < RAM_WORDS; i++) {
         char decoded[80];
-        int star = 0;
-        /* '>' tracks the header PC: the instruction just executed, or the
-         * entry point on the load dump. Register PC may already be the next word. */
-        int cursor = initial ? (int)cpu->pc : (int)fetch_pc;
-        int here = (i == cursor);
-        u16 word = cpu->ram[i];
+        u16 word = m->ram.cell[i];
+        int star;
 
         if (initial) {
-            if (img->kind[i] != KIND_EMPTY) {
-                star = 1; /* assembler placed this word */
-            }
-        } else if (word != prev[i]) {
-            star = 1;
+            star = (img->kind[i] != KIND_EMPTY); /* placed by the load */
+        } else {
+            star = (word != prev->ram.cell[i]);
         }
 
-        mark[0] = star ? '*' : ' ';
-        mark[1] = here ? '>' : ' ';
-        mark[2] = 0;
-
         decode_cell(img, (u16)i, decoded, 80);
-        printf("%-2s 0x%02X | 0x%04X | ", mark, i, (unsigned)word);
+        printf("  %c%c 0x%02X | 0x%04X | ", star ? '*' : ' ',
+               i == cursor ? '>' : ' ', i, (unsigned)word);
         print_nibbles(word);
-        printf(" | %c%c   | %s\n",
+        printf(" | %c%c    | %s\n",
                glyph((int)((word >> 8) & 0xFFu)),
                glyph((int)(word & 0xFFu)),
                decoded);
     }
+}
+
+void display_state(int step, const Machine *m, const Machine *prev,
+                   const Image *img, int initial, const StepResult *sr)
+{
+    const Cpu *c = &m->cpu;
+    char text[80];
+
+    printf("--------------------------------------------------------------------------------\n");
+    if (initial) {
+        printf("STEP %02d | loaded into RAM | entry PC = 0x%02X\n", step, (unsigned)c->pc);
+        print_cpu(m, prev, 1);
+        print_ram(m, prev, img, 1, (int)c->pc);
+        return;
+    }
+
+    disasm(sr->ir, img, text, 80);
+    printf("STEP %02d | PC = 0x%02X | %s\n", step, (unsigned)sr->fetch_pc, text);
+
+    printf("  CLK %3lu  FETCH    MAR <- PC; READ [0x%02X]=0x%04X -> MDR; IR <- MDR; "
+           "PC <- 0x%02X\n",
+           sr->clk, (unsigned)sr->fetch_pc, (unsigned)sr->ir,
+           (unsigned)(sr->fetch_pc + 1));
+
+    printf("  CLK %3lu  DECODE   IR = ", sr->clk + 1);
+    print_fields(sr->ir);
+    printf(" -> %s rd=R%u rs=R%u imm=0x%02X\n",
+           op_name(c->cu.op), (unsigned)c->cu.rd, (unsigned)c->cu.rs,
+           (unsigned)c->cu.imm);
+
+    if (sr->fault != FAULT_OP) {
+        printf("  CLK %3lu  EXECUTE  ", sr->clk + 2);
+        print_execute(c, sr);
+        printf("\n");
+    }
+    if (sr->fault != FAULT_NONE) {
+        printf("FAULT: %s\n", fault_text(sr->fault));
+    }
+
+    print_cpu(m, prev, 0);
+    print_ram(m, prev, img, 0, (int)sr->fetch_pc);
 }

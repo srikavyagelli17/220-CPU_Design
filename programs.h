@@ -1,17 +1,26 @@
 /* programs.h
- * Embedded assembly sources. Each list ends with a NULL pointer.
+ * The example programs. Each has:
+ *   - C source (or 0 if written directly in assembly)
+ *   - assembly, hand-translated from the C
+ *   - machine code encoded by hand, which is what gets loaded into RAM
  */
 
 #ifndef PROGRAMS_H
 #define PROGRAMS_H
 
-/* 8^2 by repeated multiplication. Result word: RESULT. */
-extern const char *prog_pow[];
+#include "cpu.h"
 
-/* C source that Program B was translated from. */
-extern const char *prog_fact_c[];
+typedef struct {
+    const char *title;
+    const char **c_src;      /* NULL-terminated, or 0 */
+    const char **asm_src;    /* NULL-terminated */
+    const u16 *hand;         /* RAM_WORDS words, encoded by hand */
+    const char *result_label;
+    const char *expr;
+    unsigned expected;
+} Program;
 
-/* 8! hand-translated from prog_fact_c. Result word: RESULT. */
-extern const char *prog_fact[];
+extern const Program programs[];
+extern const int nprograms;
 
 #endif

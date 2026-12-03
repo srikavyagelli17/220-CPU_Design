@@ -1,7 +1,12 @@
 /* main.c
- * Assemble and run Program A (8^2), then Program B (8!), each in fresh RAM.
- * Prints the ISA table, a full RAM dump after load and after every instruction,
- * and a PASS/FAIL line from the RESULT word.
+ * For each example program:
+ *   1. print the C source (if any) and its hand-translated assembly
+ *   2. print the hand-encoded machine code and check it against the assembler
+ *   3. load the hand-encoded words into RAM (manual load) and dump RAM
+ *   4. run the fetch-decode-execute cycle one instruction at a time,
+ *      printing the clock stages, CPU (SPR, GPR, ALU), bus, and RAM each step
+ *   5. print PASS / FAIL from the result word
+ * Usage: ./cpu [A] [B] [C] [D]   (no arguments runs all four)
  */
 
 #include "cpu.h"
@@ -11,49 +16,57 @@
 
 #include <stdio.h>
 
-static void snapshot(const Cpu *cpu, u16 *prev)
+static int same_words(const u16 *a, const u16 *b)
 {
     int i;
     for (i = 0; i < RAM_WORDS; i++) {
-        prev[i] = cpu->ram[i];
+        if (a[i] != b[i]) {
+            return 0;
+        }
     }
+    return 1;
 }
 
-/* Returns 1 when RESULT matches expected. */
-static int run_program(const char *title,
-                       const char **c_lines, const char **asm_lines,
-                       const char *expr, unsigned expected)
+/* Returns 1 when the result word matches the expected value. */
+static int run_program(const Program *p)
 {
     Image img;
-    Cpu cpu;
-    u16 prev[RAM_WORDS];
+    Machine m;
+    Machine prev;
     int steps = 0;
     int slot;
+    int matches;
     unsigned actual;
     int pass;
     int hit_limit = 0;
 
     printf("================================================================================\n");
-    printf("%s\n", title);
+    printf("%s\n", p->title);
     printf("================================================================================\n");
-    if (c_lines != 0) {
-        display_listing("C function:", c_lines);
+    if (p->c_src != 0) {
+        display_listing("C program:", p->c_src);
     }
-    display_listing("Assembly:", asm_lines);
+    display_listing(p->c_src != 0 ? "Assembly (translated by hand from the C):" : "Assembly:",
+                    p->asm_src);
 
-    if (assemble(asm_lines, &img) != 0) {
-        printf("RESULT: %s = ?  expected %u  FAIL\n\n", expr, expected);
+    /* The assembler is used only for labels (for the trace) and to check the hand encoding. */
+    if (assemble(p->asm_src, &img) != 0) {
+        printf("RESULT: %s = ?  expected %u  FAIL\n\n", p->expr, p->expected);
         return 0;
     }
+    matches = same_words(p->hand, img.ram);
+    display_hand(&img, p->hand, matches);
 
-    cpu_load(&cpu, img.ram);
-    snapshot(&cpu, prev); /* same image the load dump shows; nothing has executed */
-    display_state(0, &cpu, &img, prev, 1, 0, 0, FAULT_NONE);
+    machine_load(&m, p->hand); /* manual load of the hand-encoded words */
+    prev = m;
+    display_state(0, &m, &prev, &img, 1, 0);
 
     while (steps < MAX_STEPS) {
         StepResult sr;
-        int cont = cpu_step(&cpu, &sr);
+        int cont;
 
+        prev = m;
+        cont = cpu_step(&m, &sr);
         if (!sr.ran) {
             if (sr.fault != FAULT_NONE) {
                 printf("FAULT before fetch (code %d)\n", sr.fault);
@@ -61,42 +74,72 @@ static int run_program(const char *title,
             break;
         }
         steps++;
-        display_state(steps, &cpu, &img, prev, 0, sr.fetch_pc, sr.ir, sr.fault);
-        snapshot(&cpu, prev);
+        display_state(steps, &m, &prev, &img, 0, &sr);
         if (!cont) {
             break;
         }
     }
-    if (steps >= MAX_STEPS && !cpu.halted) {
+    if (steps >= MAX_STEPS && !m.cpu.halted) {
         hit_limit = 1;
         printf("STOPPED: step limit %d reached\n", MAX_STEPS);
     }
 
-    slot = label_addr(&img, "RESULT");
+    printf("--------------------------------------------------------------------------------\n");
+    slot = label_addr(&img, p->result_label);
     if (slot < 0) {
-        printf("RESULT: %s = ?  expected %u  FAIL\n\n", expr, expected);
+        printf("RESULT: %s = ?  expected %u  FAIL\n\n", p->expr, p->expected);
         return 0;
     }
-    actual = cpu.ram[slot];
-    pass = (!hit_limit && cpu.halted && actual == expected);
-    printf("RESULT: %s = %u  expected %u  %s\n\n",
-           expr, actual, expected, pass ? "PASS" : "FAIL");
+    actual = m.ram.cell[slot];
+    pass = (matches && !hit_limit && m.cpu.halted && actual == p->expected);
+    printf("RESULT: %s = %u  expected %u  (%d instructions, %lu clock ticks)  %s\n\n",
+           p->expr, actual, p->expected, steps, m.cpu.clock, pass ? "PASS" : "FAIL");
     return pass;
 }
 
-int main(void)
+static void usage(const char *prog)
 {
-    int ok_a;
-    int ok_b;
+    printf("usage: %s [A] [B] [C] [D]\n", prog);
+    printf("  no arguments  run all four programs\n");
+    printf("  A  add two numbers   B  multiply two numbers   C  8^2   D  8!\n");
+}
+
+int main(int argc, char **argv)
+{
+    int want[16] = { 0 };
+    int i;
+    int ran = 0;
+    int passed = 0;
+
+    /* Pick programs by letter (A-D, either case). No arguments runs all. */
+    for (i = 1; i < argc; i++) {
+        char c = argv[i][0];
+        int k;
+
+        if (c >= 'a' && c <= 'z') {
+            c = (char)(c - 'a' + 'A');
+        }
+        k = c - 'A';
+        if (argv[i][1] != 0 || k < 0 || k >= nprograms) {
+            usage(argv[0]);
+            return 2;
+        }
+        want[k] = 1;
+    }
 
     display_isa();
-    ok_a = run_program("PROGRAM A: 8^2", 0, prog_pow, "8^2", 64u);
-    ok_b = run_program("PROGRAM B: 8!", prog_fact_c, prog_fact, "8!", 40320u);
+    for (i = 0; i < nprograms; i++) {
+        if (argc > 1 && !want[i]) {
+            continue;
+        }
+        ran++;
+        passed += run_program(&programs[i]);
+    }
 
-    if (ok_a && ok_b) {
-        printf("BOTH PROGRAMS PASSED\n");
+    if (passed == ran) {
+        printf("ALL %d PROGRAM%s PASSED\n", ran, ran == 1 ? "" : "S");
         return 0;
     }
-    printf("DONE WITH FAILURES\n");
+    printf("DONE WITH FAILURES (%d of %d passed)\n", passed, ran);
     return 1;
 }
