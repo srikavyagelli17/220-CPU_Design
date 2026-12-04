@@ -215,6 +215,17 @@ static void disasm(u16 w, const Image *img, char *out, int cap)
         bapp(out, cap, "JNZ ");
         bapp_target(out, cap, img, imm);
         break;
+    case OP_CALL:
+        bapp(out, cap, "CALL ");
+        bapp_target(out, cap, img, imm);
+        break;
+    case OP_RET:
+        bapp(out, cap, "RET");
+        break;
+    case OP_STACK:
+        bapp(out, cap, rs == 1 ? "POP " : "PUSH ");
+        bapp_reg(out, cap, rd);
+        break;
     default:
         bapp(out, cap, "???");
         break;
@@ -270,9 +281,9 @@ static const char *op_name(unsigned op)
 {
     static const char *names[] = {
         "HALT", "LOADI", "LOAD", "STORE", "ADD", "SUB", "MUL", "ADDI",
-        "MOV", "CMP", "JMP", "JZ", "JNZ"
+        "MOV", "CMP", "JMP", "JZ", "JNZ", "CALL", "RET", "STACK"
     };
-    if (op <= OP_JNZ) {
+    if (op <= OP_STACK) {
         return names[op];
     }
     return "???";
@@ -311,7 +322,7 @@ void display_isa(void)
     printf("MACHINE  CPU <-> BUS <-> RAM\n");
     printf("  CPU    GPR R0-R3 | SPR PC IR MAR MDR Z | ALU | control unit | clock\n");
     printf("  BUS    address (from MAR) | data (to/from MDR) | control READ/WRITE\n");
-    printf("  RAM    32 words x 16 bits, 0x00-0x1F\n");
+    printf("  RAM    64 words x 16 bits, 0x00-0x3F\n");
     printf("WORD     16-bit [opcode:4][rd:2][rs:2][imm/addr:8], imm signed 8-bit\n");
     printf("CLOCK    1 tick per stage: FETCH, DECODE, EXECUTE (3 ticks/instruction)\n");
     printf("\n");
@@ -329,6 +340,9 @@ void display_isa(void)
     printf("1010    JMP       JMP addr            PC = addr\n");
     printf("1011    JZ        JZ addr             if Z then PC = addr\n");
     printf("1100    JNZ       JNZ addr            if Z is clear then PC = addr\n");
+    printf("1101    CALL      CALL addr            push return PC; PC = addr\n");
+    printf("1110    RET       RET                 pop PC from stack\n");
+    printf("1111    STACK     PUSH/POP rd         rs=0 PUSH; rs=1 POP\n");
     printf("\n");
     printf("KEY\n");
     printf("* = changed this step (register or RAM word)\n");
@@ -461,9 +475,10 @@ static void print_cpu(const Machine *m, const Machine *prev, int initial)
            chg(!initial && c->ir != p->ir), (unsigned)c->ir);
     print_fields(c->ir);
     printf("\n");
-    printf("          %cMAR = 0x%02X     %cMDR = 0x%04X   %cZ = %d\n",
+    printf("          %cMAR = 0x%02X     %cMDR = 0x%04X   %cSP = 0x%02X   %cZ = %d\n",
            chg(!initial && c->mar != p->mar), (unsigned)c->mar,
            chg(!initial && c->mdr != p->mdr), (unsigned)c->mdr,
+           chg(!initial && c->sp != p->sp), (unsigned)c->sp,
            chg(!initial && c->z != p->z), c->z);
 
     for (i = 0; i < NREGS; i++) {

@@ -1,13 +1,16 @@
-16-bit CPU simulator (CPU + Bus + RAM) written in C.
-Runs four example programs and shows the CPU, bus, and RAM after every instruction.
+16-bit CPU simulator (CPU + Bus + RAM) written entirely in C.
+The source uses only the C standard I/O function printf() for console output;
+all CPU, assembler, bus, RAM, and display logic is implemented by the project.
+Runs four example programs and a recursive-factorial Program Layout demonstration.
 
 Compile:
   make
-  (or) gcc -std=c99 -Wall -Wextra -o cpu main.c cpu.c assembler.c display.c programs.c
+  (or) gcc -std=c99 -Wall -Wextra -o cpu main.c cpu.c assembler.c display.c programs.c layout.c
 
 Run:
-  ./cpu                 run all four programs, print the trace to the screen
-  ./cpu A               run only program A (any of A B C D; e.g. ./cpu B D)
+  ./cpu                 run all programs and the recursive layout demonstration
+  ./cpu A               run only program A
+  ./cpu B D             run selected programs B and D
   ./cpu | less          page through the trace (space = next page, q = quit)
   ./cpu > output.txt    save the full trace to a file
 
@@ -23,6 +26,7 @@ Files:
   assembler.c                checks the hand encoding and supplies labels for the trace
   display.c                  ISA table and trace printing
   main.c                     loads each program into RAM and runs it
+  layout.c / layout.h        binary recursive factorial and four-segment trace
 
 Output:
 - Machine summary and instruction encoding table, printed once
@@ -30,9 +34,20 @@ Output:
 - STEP 00: RAM right after the manual load
 - Every step: one line per clock tick (FETCH, DECODE, EXECUTE), then
   CPU SPR (PC IR MAR MDR Z), GPR (R0-R3), ALU (op, inputs, output), clock, bus, and
-  all 32 RAM words (address, hex, binary, ASCII, decoded instruction or data label)
+  all 64 RAM words (address, hex, binary, ASCII, decoded instruction or data label)
 - '*' marks anything that changed this step; '>' marks the instruction executed
 - One RESULT line per program with the expected value and PASS or FAIL
 
-Zip (source only; do not zip the folder, or .git and __MACOSX get included):
-  COPYFILE_DISABLE=1 zip -r -X cpu_project.zip *.c *.h Makefile README.txt output.txt
+Program Layout demonstration:
+- Recursive factorial is translated from C to the custom assembly language.
+- The executable is manually loaded as binary words.
+- CODE/TEXT, STATIC DATA, HEAP, and STACK are printed after loading, at every
+  recursive call, after returns, and at the final state.
+- CALL pushes the return PC; PUSH/POP use the stack; RET restores the PC.
+
+Clean submission ZIP (run this from the project directory):
+  COPYFILE_DISABLE=1 zip -r -X cpu_project.zip \
+    *.c *.h Makefile README.txt
+
+Do not include the generated executable, .git, __MACOSX, or Mac metadata files
+in the submission ZIP. The executable is recreated by running make.

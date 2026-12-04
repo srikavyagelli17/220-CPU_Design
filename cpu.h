@@ -10,7 +10,7 @@
 #ifndef CPU_H
 #define CPU_H
 
-#define RAM_WORDS 32
+#define RAM_WORDS 64
 #define NREGS     4
 #define MAX_STEPS 500
 
@@ -29,6 +29,9 @@ typedef unsigned short u16;
 #define OP_JMP   0xA /* JMP   addr            */
 #define OP_JZ    0xB /* JZ    addr            */
 #define OP_JNZ   0xC /* JNZ   addr            */
+#define OP_CALL  0xD /* CALL  addr            */
+#define OP_RET   0xE /* RET                   */
+#define OP_STACK 0xF /* PUSH/POP rd (rs=0/1)  */
 
 #define KIND_EMPTY 0
 #define KIND_CODE  1
@@ -88,6 +91,7 @@ typedef struct {
     u16 ir;       /* SPR: instruction register        */
     u16 mar;      /* SPR: memory address register     */
     u16 mdr;      /* SPR: memory data register        */
+    u16 sp;       /* SPR: stack pointer               */
     int z;        /* SPR: zero flag                   */
     Alu alu;
     ControlUnit cu;
@@ -116,6 +120,9 @@ typedef struct {
     u16 wb_val;
     int jump;           /* 0 = not a jump, 1 = taken, 2 = not taken */
     u16 jump_to;
+    int stack;
+    u16 stack_addr;
+    u16 stack_data;
 } StepResult;
 
 /* Zero the CPU, bus, and RAM. */

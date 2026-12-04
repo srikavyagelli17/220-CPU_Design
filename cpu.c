@@ -35,6 +35,7 @@ void machine_clear(Machine *m)
     m->cpu.ir = 0;
     m->cpu.mar = 0;
     m->cpu.mdr = 0;
+    m->cpu.sp = RAM_WORDS;
     m->cpu.z = 0;
     m->cpu.alu.op = ALU_NONE;
     m->cpu.alu.a = 0;
@@ -135,6 +136,9 @@ static int stage_fetch(Machine *m, StepResult *step)
     step->wb_val = 0;
     step->jump = 0;
     step->jump_to = 0;
+    step->stack = 0;
+    step->stack_addr = 0;
+    step->stack_data = 0;
 
     if (bad_addr(cpu->pc)) {
         return fault(m, step, FAULT_PC);
@@ -162,7 +166,7 @@ static int stage_decode(Machine *m, StepResult *step)
     cpu->cu.imm = (u16)(cpu->ir & 0xFFu);
     cpu->cu.stage = STAGE_EXECUTE;
 
-    if (cpu->cu.op > OP_JNZ) {
+    if (cpu->cu.op > OP_STACK) {
         return fault(m, step, FAULT_OP);
     }
     return 1;
@@ -265,11 +269,80 @@ static int stage_execute(Machine *m, StepResult *step)
     case OP_JMP:
         return branch(m, step, 1);
 
+    case OP_CALL:
+        if (bad_addr(imm) || cpu->sp <= 48) {
+            return fault(m, step, FAULT_ADDR);
+        }
+        cpu->sp--;
+        cpu->mar = cpu->sp;
+        cpu->mdr = cpu->pc;
+        bus_write(m, cpu->mar, cpu->mdr);
+        cpu->pc = imm;
+        step->mem = BUS_WRITE;
+        step->mem_addr = cpu->mar;
+        step->mem_data = cpu->mdr;
+        step->stack = 1;
+        step->stack_addr = cpu->mar;
+        step->stack_data = cpu->mdr;
+        step->jump = 1;
+        step->jump_to = cpu->pc;
+        return 1;
+
     case OP_JZ:
         return branch(m, step, cpu->z);
 
     case OP_JNZ:
         return branch(m, step, !cpu->z);
+
+    case OP_STACK:
+        if (rs == 1) {
+            if (cpu->sp >= RAM_WORDS) {
+                return fault(m, step, FAULT_ADDR);
+            }
+            cpu->mar = cpu->sp;
+            cpu->mdr = bus_read(m, cpu->mar);
+            cpu->sp++;
+            step->mem = BUS_READ;
+            step->mem_addr = cpu->mar;
+            step->mem_data = cpu->mdr;
+            step->stack = 1;
+            step->stack_addr = cpu->mar;
+            step->stack_data = cpu->mdr;
+            write_back(cpu, step, rd, alu_run(cpu, ALU_PASS, 0, cpu->mdr));
+            return 1;
+        }
+        if (cpu->sp <= 48) {
+            return fault(m, step, FAULT_ADDR);
+        }
+        cpu->sp--;
+        cpu->mar = cpu->sp;
+        cpu->mdr = cpu->r[rd];
+        bus_write(m, cpu->mar, cpu->mdr);
+        step->mem = BUS_WRITE;
+        step->mem_addr = cpu->mar;
+        step->mem_data = cpu->mdr;
+        step->stack = 1;
+        step->stack_addr = cpu->mar;
+        step->stack_data = cpu->mdr;
+        return 1;
+
+    case OP_RET:
+        if (cpu->sp >= RAM_WORDS) {
+            return fault(m, step, FAULT_ADDR);
+        }
+        cpu->mar = cpu->sp;
+        cpu->mdr = bus_read(m, cpu->mar);
+        cpu->sp++;
+        cpu->pc = cpu->mdr;
+        step->mem = BUS_READ;
+        step->mem_addr = cpu->mar;
+        step->mem_data = cpu->mdr;
+        step->stack = 1;
+        step->stack_addr = cpu->mar;
+        step->stack_data = cpu->mdr;
+        step->jump = 1;
+        step->jump_to = cpu->pc;
+        return 1;
 
     default:
         return fault(m, step, FAULT_OP);
