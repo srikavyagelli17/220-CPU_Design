@@ -505,7 +505,8 @@ static int walk(const char **lines, Image *img, int emit)
             continue;
         }
 
-        if (streq(mnem, "JMP") || streq(mnem, "JZ") || streq(mnem, "JNZ")) {
+        if (streq(mnem, "JMP") || streq(mnem, "JZ") || streq(mnem, "JNZ") ||
+            streq(mnem, "CALL")) {
             int addr, op;
             strip_brackets(op1);
             if (op2[0] != 0 || !resolve_addr(img, op1, &addr, emit)) {
@@ -515,14 +516,42 @@ static int walk(const char **lines, Image *img, int emit)
                 op = OP_JMP;
             } else if (streq(mnem, "JZ")) {
                 op = OP_JZ;
-            } else {
+            } else if (streq(mnem, "JNZ")) {
                 op = OP_JNZ;
+            } else {
+                op = OP_CALL;
             }
             if (emit) {
                 if (img->kind[lc] != KIND_EMPTY) {
                     return fail(img, line, "overlap", lines[li]);
                 }
                 img->ram[lc] = enc((unsigned)op, 0, 0, (unsigned)addr);
+                img->kind[lc] = KIND_CODE;
+            }
+            lc++;
+            continue;
+        }
+
+        if (streq(mnem, "RET")) {
+            if (op1[0] != 0 || op2[0] != 0) {
+                return fail(img, line, "RET takes no operands", lines[li]);
+            }
+            if (emit) {
+                img->ram[lc] = enc(OP_RET, 0, 0, 0);
+                img->kind[lc] = KIND_CODE;
+            }
+            lc++;
+            continue;
+        }
+
+        if (streq(mnem, "PUSH") || streq(mnem, "POP")) {
+            int rd;
+            if (!parse_reg(op1, &rd) || op2[0] != 0) {
+                return fail(img, line, "bad stack instruction", lines[li]);
+            }
+            if (emit) {
+                img->ram[lc] = enc(OP_STACK, (unsigned)rd,
+                                   streq(mnem, "POP") ? 1u : 0u, 0);
                 img->kind[lc] = KIND_CODE;
             }
             lc++;

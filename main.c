@@ -13,6 +13,7 @@
 #include "assembler.h"
 #include "display.h"
 #include "programs.h"
+#include "layout.h"
 
 #include <stdio.h>
 
@@ -110,6 +111,7 @@ int main(int argc, char **argv)
     int i;
     int ran = 0;
     int passed = 0;
+    int layout_ok;
 
     /* Pick programs by letter (A-D, either case). No arguments runs all. */
     for (i = 1; i < argc; i++) {
@@ -136,7 +138,9 @@ int main(int argc, char **argv)
         passed += run_program(&programs[i]);
     }
 
-    if (passed == ran) {
+    layout_ok = run_layout_demo();
+
+    if (passed == ran && layout_ok) {
         printf("ALL %d PROGRAM%s PASSED\n", ran, ran == 1 ? "" : "S");
         return 0;
     }
