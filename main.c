@@ -6,7 +6,7 @@
  *   4. run the fetch-decode-execute cycle one instruction at a time,
  *      printing the clock stages, CPU (SPR, GPR, ALU), bus, and RAM each step
  *   5. print PASS / FAIL from the result word
- * Usage: ./cpu [A] [B] [C] [D]   (no arguments runs all four)
+ * Usage: ./cpu [A] [B] [C] [D] [L]   (no arguments runs everything)
  */
 
 #include "cpu.h"
@@ -100,26 +100,31 @@ static int run_program(const Program *p)
 
 static void usage(const char *prog)
 {
-    printf("usage: %s [A] [B] [C] [D]\n", prog);
-    printf("  no arguments  run all four programs\n");
+    printf("usage: %s [A] [B] [C] [D] [L]\n", prog);
+    printf("  no arguments  run everything\n");
     printf("  A  add two numbers   B  multiply two numbers   C  8^2   D  8!\n");
+    printf("  L  program layout & execution (recursive factorial)\n");
 }
 
 int main(int argc, char **argv)
 {
     int want[16] = { 0 };
+    int want_layout = (argc == 1);
     int i;
     int ran = 0;
     int passed = 0;
-    int layout_ok;
 
-    /* Pick programs by letter (A-D, either case). No arguments runs all. */
+    /* Pick programs by letter (A-D, L; either case). No arguments runs all. */
     for (i = 1; i < argc; i++) {
         char c = argv[i][0];
         int k;
 
         if (c >= 'a' && c <= 'z') {
             c = (char)(c - 'a' + 'A');
+        }
+        if (c == 'L' && argv[i][1] == 0) {
+            want_layout = 1;
+            continue;
         }
         k = c - 'A';
         if (argv[i][1] != 0 || k < 0 || k >= nprograms) {
@@ -137,10 +142,12 @@ int main(int argc, char **argv)
         ran++;
         passed += run_program(&programs[i]);
     }
+    if (want_layout) {
+        ran++;
+        passed += run_layout_demo();
+    }
 
-    layout_ok = run_layout_demo();
-
-    if (passed == ran && layout_ok) {
+    if (passed == ran) {
         printf("ALL %d PROGRAM%s PASSED\n", ran, ran == 1 ? "" : "S");
         return 0;
     }

@@ -1,5 +1,5 @@
 /* display.c
- * All printing: ISA table, listings, registers, and the 32-word RAM dump.
+ * All printing: ISA table, listings, registers, and the 64-word RAM dump.
  * ASCII is the high byte then the low byte. '.' stands for non-printable.
  */
 
@@ -7,6 +7,8 @@
 
 #include <stdio.h>
 
+/* String builder helpers: the project uses no C library besides printf. */
+/* Length of a NUL-terminated string. */
 static int bslen(const char *s)
 {
     int n = 0;
@@ -16,6 +18,7 @@ static int bslen(const char *s)
     return n;
 }
 
+/* Append string s to buffer b (capacity cap), always NUL-terminated. */
 static void bapp(char *b, int cap, const char *s)
 {
     int n = bslen(b);
@@ -29,6 +32,7 @@ static void bapp(char *b, int cap, const char *s)
     b[n] = 0;
 }
 
+/* Append one character. */
 static void bapp_ch(char *b, int cap, char c)
 {
     int n = bslen(b);
@@ -38,6 +42,7 @@ static void bapp_ch(char *b, int cap, char c)
     }
 }
 
+/* Append a signed decimal number. */
 static void bapp_dec(char *b, int cap, int v)
 {
     char tmp[16];
@@ -66,6 +71,7 @@ static void bapp_dec(char *b, int cap, int v)
     }
 }
 
+/* Append a byte as 0xNN. */
 static void bapp_hex2(char *b, int cap, unsigned v)
 {
     const char *hex = "0123456789ABCDEF";
@@ -74,6 +80,7 @@ static void bapp_hex2(char *b, int cap, unsigned v)
     bapp_ch(b, cap, hex[v & 0xFu]);
 }
 
+/* Printable ASCII character, or '.' if not printable. */
 static char glyph(int c)
 {
     if (c >= 32 && c <= 126) {
@@ -82,6 +89,7 @@ static char glyph(int c)
     return '.';
 }
 
+/* Print the low nbits of v in binary, most significant bit first. */
 static void print_bits(unsigned v, int nbits)
 {
     int i;
@@ -114,6 +122,7 @@ static void print_nibbles(u16 w)
     print_bits((unsigned)(w & 0xFu), 4);
 }
 
+/* Sign-extend the 8-bit immediate (e.g. 0xFF -> -1). */
 static int sex_disp(unsigned imm)
 {
     imm &= 0xFFu;
@@ -123,6 +132,7 @@ static int sex_disp(unsigned imm)
     return (int)imm;
 }
 
+/* Append a register name R0-R3. */
 static void bapp_reg(char *b, int cap, unsigned reg)
 {
     bapp(b, cap, "R");
@@ -140,6 +150,7 @@ static void bapp_target(char *b, int cap, const Image *img, unsigned addr)
     }
 }
 
+/* Append a two-register instruction, e.g. "MUL R0, R1". */
 static void bapp_rr(char *b, int cap, const char *op, unsigned rd, unsigned rs)
 {
     bapp(b, cap, op);
@@ -263,6 +274,7 @@ static void decode_cell(const Image *img, u16 addr, char *out, int cap)
     bapp(out, cap, "--");
 }
 
+/* Readable text for a CPU fault code. */
 static const char *fault_text(int fault)
 {
     if (fault == FAULT_PC) {
@@ -277,6 +289,7 @@ static const char *fault_text(int fault)
     return "unknown fault";
 }
 
+/* Mnemonic for a 4-bit opcode. */
 static const char *op_name(unsigned op)
 {
     static const char *names[] = {
@@ -289,6 +302,7 @@ static const char *op_name(unsigned op)
     return "???";
 }
 
+/* Name of the ALU operation used this step. */
 static const char *alu_name(int op)
 {
     switch (op) {
@@ -300,6 +314,7 @@ static const char *alu_name(int op)
     }
 }
 
+/* Name of the bus control signal. */
 static const char *bus_name(int ctrl)
 {
     if (ctrl == BUS_READ) {
@@ -311,16 +326,18 @@ static const char *bus_name(int ctrl)
     return "IDLE";
 }
 
+/* '*' marks a value that changed this step. */
 static char chg(int changed)
 {
     return changed ? '*' : ' ';
 }
 
+/* Machine summary and instruction encoding table (printed once). */
 void display_isa(void)
 {
     printf("CPU SIMULATOR\n");
     printf("MACHINE  CPU <-> BUS <-> RAM\n");
-    printf("  CPU    GPR R0-R3 | SPR PC IR MAR MDR Z | ALU | control unit | clock\n");
+    printf("  CPU    GPR R0-R3 | SPR PC IR MAR MDR SP Z | ALU | control unit | clock\n");
     printf("  BUS    address (from MAR) | data (to/from MDR) | control READ/WRITE\n");
     printf("  RAM    64 words x 16 bits, 0x00-0x3F\n");
     printf("WORD     16-bit [opcode:4][rd:2][rs:2][imm/addr:8], imm signed 8-bit\n");
@@ -340,9 +357,10 @@ void display_isa(void)
     printf("1010    JMP       JMP addr            PC = addr\n");
     printf("1011    JZ        JZ addr             if Z then PC = addr\n");
     printf("1100    JNZ       JNZ addr            if Z is clear then PC = addr\n");
-    printf("1101    CALL      CALL addr            push return PC; PC = addr\n");
-    printf("1110    RET       RET                 pop PC from stack\n");
-    printf("1111    STACK     PUSH/POP rd         rs=0 PUSH; rs=1 POP\n");
+    printf("1101    CALL      CALL addr           push return PC; PC = addr\n");
+    printf("1110    RET       RET                 PC = pop()\n");
+    printf("1111    PUSH      PUSH rd   (rs=00)   SP = SP - 1; RAM[SP] = rd\n");
+    printf("1111    POP       POP rd    (rs=01)   rd = RAM[SP]; SP = SP + 1\n");
     printf("\n");
     printf("KEY\n");
     printf("* = changed this step (register or RAM word)\n");
@@ -352,6 +370,7 @@ void display_isa(void)
     printf("\n");
 }
 
+/* Print a heading and an indented listing (C source or assembly). */
 void display_listing(const char *heading, const char **lines)
 {
     int i;
@@ -367,6 +386,8 @@ void display_listing(const char *heading, const char **lines)
     printf("\n");
 }
 
+/* Hand translation table: address, assembly, binary fields, hex.
+ * Also reports whether the hand encoding matches the assembler. */
 void display_hand(const Image *img, const u16 *hand, int matches)
 {
     int i;
@@ -390,7 +411,7 @@ void display_hand(const Image *img, const u16 *hand, int matches)
         }
     }
     printf("    Check against assembler output: %s\n\n",
-           matches ? "MATCH (all 32 words)" : "MISMATCH");
+           matches ? "MATCH (every RAM word)" : "MISMATCH");
 }
 
 /* EXECUTE stage description, built from the decoded fields and the ALU. */
@@ -441,6 +462,27 @@ static void print_execute(const Cpu *cpu, const StepResult *sr)
     case OP_JMP:
         printf("PC <- 0x%02X", (unsigned)sr->jump_to);
         break;
+    case OP_CALL:
+        printf("SP <- 0x%02X; WRITE [0x%02X] <- PC (0x%02X); PC <- 0x%02X",
+               (unsigned)cpu->sp, (unsigned)sr->stack_addr,
+               (unsigned)sr->stack_data, (unsigned)sr->jump_to);
+        break;
+    case OP_RET:
+        printf("READ [0x%02X]=0x%04X -> MDR; PC <- 0x%02X; SP <- 0x%02X",
+               (unsigned)sr->stack_addr, (unsigned)sr->stack_data,
+               (unsigned)cpu->pc, (unsigned)cpu->sp);
+        break;
+    case OP_STACK:
+        if (rs == 1) {
+            printf("READ [0x%02X]=0x%04X -> MDR; R%u <- %u; SP <- 0x%02X",
+                   (unsigned)sr->stack_addr, (unsigned)sr->stack_data, rd,
+                   (unsigned)sr->stack_data, (unsigned)cpu->sp);
+        } else {
+            printf("SP <- 0x%02X; WRITE [0x%02X] <- R%u (%u)",
+                   (unsigned)cpu->sp, (unsigned)sr->stack_addr, rd,
+                   (unsigned)sr->stack_data);
+        }
+        break;
     case OP_JZ:
     case OP_JNZ:
         if (sr->jump == 1) {
@@ -463,6 +505,7 @@ static void print_word_row(const char *lead, char mark, const char *name, u16 v)
     printf("\n");
 }
 
+/* CPU state: SPR (PC IR MAR MDR SP Z), GPR R0-R3, ALU, clock, bus. */
 static void print_cpu(const Machine *m, const Machine *prev, int initial)
 {
     const Cpu *c = &m->cpu;
@@ -499,6 +542,7 @@ static void print_cpu(const Machine *m, const Machine *prev, int initial)
            (unsigned)m->bus.addr, (unsigned)m->bus.data, bus_name(m->bus.ctrl));
 }
 
+/* All 64 RAM words. '*' = changed this step, '>' = instruction executed. */
 static void print_ram(const Machine *m, const Machine *prev, const Image *img,
                       int initial, int cursor)
 {
@@ -527,19 +571,25 @@ static void print_ram(const Machine *m, const Machine *prev, const Image *img,
     }
 }
 
-void display_state(int step, const Machine *m, const Machine *prev,
-                   const Image *img, int initial, const StepResult *sr)
+/* Public wrapper: decoded text for one RAM word (used by layout.c). */
+void display_cell(const Image *img, u16 addr, char *out, int cap)
+{
+    decode_cell(img, addr, out, cap);
+}
+
+/* Public wrapper: print the CPU state. */
+void display_cpu(const Machine *m, const Machine *prev, int initial)
+{
+    print_cpu(m, prev, initial);
+}
+
+/* One instruction: FETCH, DECODE, EXECUTE clock ticks, then the CPU state. */
+void display_step(int step, const Machine *m, const Machine *prev,
+                  const Image *img, const StepResult *sr)
 {
     const Cpu *c = &m->cpu;
+    const char *mn;
     char text[80];
-
-    printf("--------------------------------------------------------------------------------\n");
-    if (initial) {
-        printf("STEP %02d | loaded into RAM | entry PC = 0x%02X\n", step, (unsigned)c->pc);
-        print_cpu(m, prev, 1);
-        print_ram(m, prev, img, 1, (int)c->pc);
-        return;
-    }
 
     disasm(sr->ir, img, text, 80);
     printf("STEP %02d | PC = 0x%02X | %s\n", step, (unsigned)sr->fetch_pc, text);
@@ -549,11 +599,14 @@ void display_state(int step, const Machine *m, const Machine *prev,
            sr->clk, (unsigned)sr->fetch_pc, (unsigned)sr->ir,
            (unsigned)(sr->fetch_pc + 1));
 
+    mn = op_name(c->cu.op);
+    if (c->cu.op == OP_STACK) {
+        mn = (c->cu.rs == 1) ? "POP" : "PUSH";
+    }
     printf("  CLK %3lu  DECODE   IR = ", sr->clk + 1);
     print_fields(sr->ir);
-    printf(" -> %s rd=R%u rs=R%u imm=0x%02X\n",
-           op_name(c->cu.op), (unsigned)c->cu.rd, (unsigned)c->cu.rs,
-           (unsigned)c->cu.imm);
+    printf(" -> %s rd=R%u rs=R%u imm=0x%02X\n", mn,
+           (unsigned)c->cu.rd, (unsigned)c->cu.rs, (unsigned)c->cu.imm);
 
     if (sr->fault != FAULT_OP) {
         printf("  CLK %3lu  EXECUTE  ", sr->clk + 2);
@@ -565,5 +618,20 @@ void display_state(int step, const Machine *m, const Machine *prev,
     }
 
     print_cpu(m, prev, 0);
+}
+
+/* One step for programs A-D: the instruction plus the full RAM dump. */
+void display_state(int step, const Machine *m, const Machine *prev,
+                   const Image *img, int initial, const StepResult *sr)
+{
+    printf("--------------------------------------------------------------------------------\n");
+    if (initial) {
+        printf("STEP %02d | loaded into RAM | entry PC = 0x%02X\n", step,
+               (unsigned)m->cpu.pc);
+        print_cpu(m, prev, 1);
+        print_ram(m, prev, img, 1, (int)m->cpu.pc);
+        return;
+    }
+    display_step(step, m, prev, img, sr);
     print_ram(m, prev, img, 0, (int)sr->fetch_pc);
 }

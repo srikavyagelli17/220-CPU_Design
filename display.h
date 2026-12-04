@@ -25,4 +25,16 @@ void display_hand(const Image *img, const u16 *hand, int matches);
 void display_state(int step, const Machine *m, const Machine *prev,
                    const Image *img, int initial, const StepResult *sr);
 
+/* The decoded instruction or data label for one RAM word, as in the RAM dump. */
+void display_cell(const Image *img, u16 addr, char *out, int cap);
+
+/* CPU block only: SPR, GPR, ALU, clock, bus. */
+void display_cpu(const Machine *m, const Machine *prev, int initial);
+
+/* One executed instruction: STEP header, FETCH/DECODE/EXECUTE ticks, CPU block.
+ * Same as display_state without the RAM dump.
+ */
+void display_step(int step, const Machine *m, const Machine *prev,
+                  const Image *img, const StepResult *sr);
+
 #endif
