@@ -18,7 +18,7 @@ static u16 sx8(u16 imm)
     return imm;
 }
 
-/* Reject addresses outside the 32-word RAM. */
+/* Reject addresses outside the 64-word RAM. */
 static int bad_addr(u16 addr)
 {
     return addr >= RAM_WORDS;

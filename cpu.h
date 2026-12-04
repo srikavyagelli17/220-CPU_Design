@@ -2,7 +2,7 @@
  * Machine = CPU + Bus + RAM, kept as separate parts to match the diagram.
  *   CPU : GPRs R0-R3, SPRs (PC, IR, MAR, MDR, Z), ALU, control unit, clock
  *   Bus : address bus, data bus, control line (READ / WRITE)
- *   RAM : 32 x 16-bit words, reached only through the bus
+ *   RAM : 64 x 16-bit words, reached only through the bus
  * Instruction word: [opcode:4][rd:2][rs:2][imm/addr:8]
  * One clock tick per stage: FETCH, DECODE, EXECUTE.
  */
@@ -128,7 +128,7 @@ typedef struct {
 /* Zero the CPU, bus, and RAM. */
 void machine_clear(Machine *m);
 
-/* Clear the machine, then place 32 words into RAM (the manual load). */
+/* Clear the machine, then place 64 words into RAM (the manual load). */
 void machine_load(Machine *m, const u16 *words);
 
 /* Bus transactions. These are the only way the CPU touches RAM. */

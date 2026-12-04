@@ -1,5 +1,5 @@
 /* assembler.h
- * Two-pass assembler: labels, .ORG, and .WORD into a 32-word image.
+ * Two-pass assembler: labels, .ORG, and .WORD into a 64-word image.
  */
 
 #ifndef ASSEMBLER_H
